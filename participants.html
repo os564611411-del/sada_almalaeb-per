@@ -1,0 +1,213 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>توقعات صدى الملاعب - المشاركين</title>
+<link href="https://fonts.googleapis.com/css2?family=Cairo:wght@600;400&display=swap" rel="stylesheet">
+<style>
+:root{--primary:#0f172a;--accent:#0ea5a3;--bg:#f8fafc}
+*{box-sizing:border-box}
+body{font-family:"Cairo",sans-serif;margin:0;background:var(--bg);color:var(--primary);direction:rtl}
+header{background:var(--primary);color:#ffd700;text-align:center;padding:14px;font-size:22px}
+main{padding:16px;max-width:1000px;margin:0 auto}
+.controls{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:12px}
+.match{background:white;padding:12px;border-radius:10px;margin-bottom:12px;box-shadow:0 2px 6px rgba(2,6,23,0.04);display:flex;justify-content:space-between;align-items:center}
+.match .teams{display:flex;flex-direction:column;gap:8px;flex:1}
+.input-row{display:flex;gap:8px;align-items:center}
+input,button,select,textarea{font-family:inherit}
+input{padding:10px;border:1px solid #e6edf3;border-radius:8px}
+.btn{background:var(--accent);color:white;padding:8px 12px;border:none;border-radius:8px;cursor:pointer}
+.small{font-size:13px;color:#64748b}
+.table-wrap{overflow:auto}
+@media(max-width:700px){main{padding:12px}}
+.modal{display:none;position:fixed;inset:0;background:rgba(2,6,23,0.6);justify-content:center;align-items:center;z-index:60}
+.modal .box{background:white;padding:12px;border-radius:10px;width:94%;max-width:720px;max-height:80vh;overflow:auto}
+</style>
+</head>
+<body>
+<header>توقعات صدى الملاعب</header>
+
+<main>
+  <div class="controls">
+    <input id="name" placeholder="الاسم">
+    <input id="phone" placeholder="رقم الهاتف">
+    <button class="btn" onclick="refreshMatches()">تحديث</button>
+    <button class="btn" onclick="showPrevious()">التوقعات السابقة</button>
+    <button class="btn" onclick="viewFinishedForAll()">مشاهدة توقعات الآخرين (بعد انتهاء المباريات)</button>
+  </div>
+
+  <div id="todayMatches">جارٍ التحميل...</div>
+
+  <div style="text-align:center;margin-top:18px">
+    <button class="btn" onclick="submitAllPredictions()">إرسال التوقعات</button>
+  </div>
+
+  <h4 style="margin-top:22px">التوقعات السابقة</h4>
+  <div id="pastMatches"></div>
+</main>
+
+<!-- modal -->
+<div id="modal" class="modal"><div class="box"><div id="modalBody"></div><div style="text-align:left;margin-top:10px"><button class="btn" onclick="closeModal()">إغلاق</button></div></div></div>
+
+<!-- Firebase -->
+<script src="https://www.gstatic.com/firebasejs/9.22.1/firebase-app-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/9.22.1/firebase-database-compat.js"></script>
+<script>
+const firebaseConfig = {
+apiKey: "AIzaSyBqtfREfVj7FHyQVYKOYu_Aj8hCouBapXU",
+  authDomain: "sadaalmalaeb-bcecf.firebaseapp.com",
+  databaseURL: "https://sadaalmalaeb-bcecf-default-rtdb.firebaseio.com",
+  projectId: "sadaalmalaeb-bcecf",
+  storageBucket: "sadaalmalaeb-bcecf.firebasestorage.app",
+  messagingSenderId: "358957249003",
+  appId: "1:358957249003:web:e040746fe93140d66d29ae",
+  measurementId: "G-32T0N61F5Y"
+};
+firebase.initializeApp(firebaseConfig);
+const db = firebase.database();
+
+function normalizeScore(s){
+  if(!s) return '';
+  return s.toString().trim().replace(/\s+/g,'').replace(/[–—−]/g,'-');
+}
+
+let matches = [];
+function loadMatches(){
+  db.ref('matches').once('value').then(snap=>{
+    const data = snap.val() || {};
+    matches = Object.keys(data || {}).map(k=>({id:k, ...data[k]})).sort((a,b)=> (a.createdAt||0) - (b.createdAt||0));
+    renderToday();
+    renderPast();
+  });
+}
+function refreshMatches(){ loadMatches(); }
+function isSameDay(d1, d2){
+  const a = new Date(d1); const b = new Date(d2);
+  return a.getFullYear()===b.getFullYear() && a.getMonth()===b.getMonth() && a.getDate()===b.getDate();
+}
+
+function renderToday(){
+  const container = document.getElementById('todayMatches');
+  const now = new Date();
+  const today = matches.filter(m=> isSameDay(m.time, now));
+  if(today.length === 0){
+    container.innerHTML = '<div class="small">لا توجد مباريات اليوم</div>';
+    return;
+  }
+  let html = '';
+  today.forEach(m=>{
+    const start = new Date(m.time).getTime();
+    const disabled = (Date.now() >= start) || m.result;
+    html += `<div class="match">
+      <div class="teams">
+        <div style="font-weight:700">${m.team1}</div>
+        <div class="input-row"><input id="t1_${m.id}" placeholder="توقع ${m.team1}" ${disabled? 'disabled':''}></div>
+        <div style="font-weight:700;margin-top:8px">${m.team2}</div>
+        <div class="input-row"><input id="t2_${m.id}" placeholder="توقع ${m.team2}" ${disabled? 'disabled':''}></div>
+        <div class="small">بداية: ${m.time} · الحالة: ${m.result ? 'منتهية' : (disabled? 'بدأت/مقفلة' : 'قابلة للتوقع')}</div>
+      </div>
+      <div style="width:160px;text-align:left">
+        ${m.result ? `<button class="btn" onclick="viewMatchPreds('${m.id}')">عرض توقعات</button>` : ''}
+      </div>
+    </div>`;
+  });
+  container.innerHTML = html;
+}
+
+function renderPast(){
+  const container = document.getElementById('pastMatches');
+  const past = matches.filter(m=> m.result || (new Date(m.time).getTime() < Date.now() && !isSameDay(m.time, new Date())) );
+  if(past.length === 0){
+    container.innerHTML = '<div class="small">لا توجد مباريات سابقة</div>';
+    return;
+  }
+  let html = '';
+  past.forEach(m=>{
+    html += `<div class="match"><div class="teams"><div style="font-weight:700">${m.team1} vs ${m.team2}</div><div class="small">تاريخ: ${m.time} · الحالة: ${m.result ? 'منتهية' : 'انتهت'}</div></div><div style="width:160px;text-align:left"><button class="btn" onclick="viewMatchPreds('${m.id}')">عرض توقعات</button></div></div>`;
+  });
+  container.innerHTML = html;
+}
+
+function submitAllPredictions(){
+  const name = document.getElementById('name').value.trim();
+  const phone = document.getElementById('phone').value.trim();
+  if(!name || !phone){ alert('أدخل الاسم ورقم الهاتف'); return; }
+
+  const now = Date.now();
+  let saved = 0, skippedDup = 0, skippedStarted = 0, skippedIncomplete = 0;
+  const promises = [];
+
+  matches.forEach(m=>{
+    const start = new Date(m.time).getTime();
+    if(now >= start || m.result){ skippedStarted++; return; }
+    const t1 = document.getElementById('t1_'+m.id)?.value.trim() || '';
+    const t2 = document.getElementById('t2_'+m.id)?.value.trim() || '';
+    if(t1 === '' || t2 === ''){ if(t1 === '' && t2 === '') return; skippedIncomplete++; return; }
+    const predText = normalizeScore(t1 + '-' + t2);
+    const predRef = db.ref('predictions/' + m.id + '/' + phone);
+    const p = predRef.once('value').then(snap=>{
+      if(snap.exists()){ skippedDup++; return; }
+      const payload = { name, phone, t1, t2, prediction: predText, at: Date.now(), matchId: m.id };
+      return predRef.set(payload).then(()=>{
+        saved++;
+        return db.ref('participants/' + phone).once('value').then(ps=>{
+          const pval = ps.val() || { name: name, points: 0, history: [] };
+          pval.name = name;
+          return db.ref('participants/' + phone).set(pval);
+        });
+      });
+    });
+    promises.push(p);
+  });
+
+  Promise.all(promises).then(()=>{
+    let msg = `تمت المعالجة. تم حفظ: ${saved}`;
+    if(skippedDup) msg += `، تم تخطى ${skippedDup} مكرر`;
+    if(skippedStarted) msg += `، تم تخطى ${skippedStarted} بدأت/انتهت`;
+    if(skippedIncomplete) msg += `، تم تخطى ${skippedIncomplete} غير مكتملة`;
+    alert(msg);
+    loadMatches();
+  });
+}
+
+function viewMatchPreds(matchId){
+  db.ref('matches/'+matchId).once('Value').then(msnap=>{}); // safety for some builds
+  db.ref('matches/'+matchId).once('value').then(msnap=>{
+    const m = msnap.val() || {};
+    if(!m.result){ alert('التوقعات ستظهر بعد انتهاء المباراة'); return; }
+    db.ref('predictions/'+matchId).once('value').then(snap=>{
+      const data = snap.val() || {};
+      let html = `<h4>توقعات مباراة: ${m.team1} - ${m.team2}</h4><p>النتيجة الفعلية: <strong>${m.result.replace(/\s*-\s*/,' - ')}</strong></p>`;
+      html += '<div class="table-wrap"><table><thead><tr><th>الاسم</th><th>الهاتف</th><th>توقع</th></tr></thead><tbody>';
+      for(const phone in data){
+        const p = data[phone];
+        const pred = (p.prediction && p.prediction.indexOf('-')>-1) ? p.prediction.replace(/\s*-\s*/,' - ') : ((p.t1||'') && (p.t2||'') ? (p.t1 + ' - ' + p.t2) : '-');
+        html += `<tr><td>${p.name}</td><td>${p.phone}</td><td>${pred}</td></tr>`;
+      }
+      html += '</tbody></table></div>';
+      document.getElementById('modalBody').innerHTML = html;
+      document.getElementById('modal').style.display = 'flex';
+    });
+  });
+}
+
+function viewFinishedForAll(){
+  const finished = matches.filter(m=> m.result);
+  if(finished.length === 0){ alert('لا توجد مباريات منتهية لعرضها'); return; }
+  let html = '<h4>المباريات المنتهية</h4>';
+  finished.forEach(m=>{
+    html += `<div style="padding:8px;border-bottom:1px solid #eef3f7"><strong>${m.team1} - ${m.team2}</strong> (${m.time})<div style="margin-top:6px"><button class="btn" onclick="viewMatchPreds('${m.id}')">عرض توقعات</button></div></div>`;
+  });
+  document.getElementById('modalBody').innerHTML = html;
+  document.getElementById('modal').style.display = 'flex';
+}
+
+function showPrevious(){ document.getElementById('pastMatches').scrollIntoView({behavior:'smooth'}); }
+function closeModal(){ document.getElementById('modal').style.display = 'none'; }
+
+// initial load
+loadMatches();
+</script>
+</body>
+</html>
